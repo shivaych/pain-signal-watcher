@@ -1,0 +1,18 @@
+# Secrets — never commit
+.env
+credentials.json
+
+# Note: seen_urls.json IS committed — GitHub Actions writes it back after
+# each run so cross-run dedup survives. Don't add it here.
+
+# Dependencies
+node_modules/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Claude local cache
+.claude/
