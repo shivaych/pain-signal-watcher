@@ -280,10 +280,13 @@ function qualifyLead(rawTitle, rawCompany) {
   const sizeResult = inferLargeCompany(company, bfsiResult);
 
   const qualified = titleResult.match && bfsiResult.isBfsi && (sizeResult.isLarge === true);
-  // "Needs Review" requires SOME BFSI signal (high or medium confidence). A title-only
-  // match with empty/non-BFSI company is Disqualified — not worth a manual review row.
+  // "Needs Review" if title matches AND either:
+  //   a) some BFSI signal exists (high/medium confidence) but not fully qualified, OR
+  //   b) no company info at all — without a profile lookup the AI often can't extract
+  //      company from the post alone, so we surface these for manual review rather than
+  //      silently discarding a potentially valid senior HR lead.
   const needsReview =
-    titleResult.match && bfsiResult.confidence !== 'none' && !qualified;
+    titleResult.match && !qualified && (bfsiResult.confidence !== 'none' || !company);
 
   const notes = [titleResult.reason, bfsiResult.reason, sizeResult.reason].join(' | ');
 
