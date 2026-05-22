@@ -7,11 +7,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { googleSearch, parseLinkedInTitle, lookupProfileViaSerper } = require('./serper');
+const { googleSearch, parseLinkedInTitle } = require('./serper');
 const { DORK_QUERIES, PAIN_KEYWORDS } = require('./keywords');
 const { ensureHeaders, appendToSheet } = require('./sheets');
 const { qualifyLead } = require('./icp');
 const { parseLinkedInResult, nameFromPostUrl } = require('./ai-parser');
+const { notifyLead } = require('./slack');
 require('dotenv').config();
 
 const IS_TEST = process.argv.includes('--test');
@@ -32,17 +33,6 @@ function saveSeenUrls(seenUrls) {
 }
 
 const seenUrls = loadSeenUrls();
-
-// Cache profile lookups within a single run — same author often appears in
-// results for multiple queries, so we'd otherwise pay Serper for the same
-// profile two or three times in one run.
-const profileLookupCacheStore = new Map();
-async function profileLookupCache(profileUrl) {
-  if (profileLookupCacheStore.has(profileUrl)) return profileLookupCacheStore.get(profileUrl);
-  const result = await lookupProfileViaSerper(profileUrl);
-  profileLookupCacheStore.set(profileUrl, result);
-  return result;
-}
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -199,18 +189,8 @@ async function processQuery(query) {
     const snippet = result.snippet || '';
     const postDate = normalizeDate(result.date || '');
 
-    // ── Second Serper call: look up the author's profile via Google ─────
-    // (no LinkedIn hit → no bans). Gives us a clean "Name - Title at Company" string.
-    console.log(`  🔎 Profile lookup: ${profileUrl}`);
-    const profileLookup = await profileLookupCache(profileUrl);
-    if (profileLookup) {
-      console.log(`     ↳ ${profileLookup.title}`);
-    } else {
-      console.log(`     ↳ (no Google hit for this profile)`);
-    }
-
-    // ── AI extraction: post snippet + profile lookup → structured fields ──
-    const aiData = await parseLinkedInResult(result.title, snippet, cleanUrl, profileLookup);
+    // ── AI extraction: post title + snippet → structured fields ──
+    const aiData = await parseLinkedInResult(result.title, snippet, cleanUrl);
 
     let name = '', jobTitle = '', company = '', rawHeadline = '', isIndia = null;
 
@@ -234,10 +214,6 @@ async function processQuery(query) {
     // ── Non-AI fallbacks (in case OpenAI is unavailable or returned junk) ──
     if (!name) {
       name = nameFromPostUrl(cleanUrl);
-      if (profileLookup) {
-        const { name: pName } = parseLinkedInTitle(profileLookup.title);
-        if (pName && !looksLikePostTitle(pName)) name = name || pName;
-      }
       const { name: tName, headline } = parseLinkedInTitle(result.title);
       if (tName && !looksLikePostTitle(tName)) {
         name = name || tName;
@@ -251,11 +227,6 @@ async function processQuery(query) {
       name = '';
     }
 
-    if (!rawHeadline && profileLookup) {
-      const { headline: pHeadline } = parseLinkedInTitle(profileLookup.title);
-      rawHeadline = pHeadline || '';
-    }
-
     const row = buildRow(
       name, jobTitle, company, rawHeadline,
       profileUrl, postUrl,
@@ -266,6 +237,9 @@ async function processQuery(query) {
     if (row) {
       results.push(row);
       console.log(`  ✅ ${row[0]}: ${name} — ${row[2] || rawHeadline} @ ${row[3] || company}`);
+      if (row[0] === 'Qualified' || row[0] === 'Needs Review') {
+        await notifyLead(row);
+      }
     }
   }
 }
