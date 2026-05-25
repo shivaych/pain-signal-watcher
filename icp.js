@@ -272,21 +272,28 @@ function parseHeadline(headline) {
 function qualifyLead(rawTitle, rawCompany) {
   // Parse headline if company not separately available
   const parsed = parseHeadline(rawTitle);
-  const role = parsed.role || rawTitle || '';
+  let role = parsed.role || rawTitle || '';
   const company = rawCompany || parsed.company || '';
+
+  // Guard: scraper.js falls back to rawHeadline (= company alone, post-swap) for the
+  // title arg when AI returned only a company. Treat role==company as "no title".
+  if (role && company && role.toLowerCase() === company.toLowerCase()) {
+    role = '';
+  }
 
   const titleResult = matchesIcpTitle(role);
   const bfsiResult = detectBfsi(company);
   const sizeResult = inferLargeCompany(company, bfsiResult);
 
   const qualified = titleResult.match && bfsiResult.isBfsi && (sizeResult.isLarge === true);
-  // "Needs Review" if title matches AND either:
-  //   a) some BFSI signal exists (high/medium confidence) but not fully qualified, OR
-  //   b) no company info at all — without a profile lookup the AI often can't extract
-  //      company from the post alone, so we surface these for manual review rather than
-  //      silently discarding a potentially valid senior HR lead.
+  // "Needs Review" if EITHER:
+  //   a) title matches ICP AND some BFSI signal or no company (existing rule), OR
+  //   b) no title AND known BFSI brand (high confidence) — happens when AI extracts a
+  //      real BFSI employer but can't pin down the role from the post snippet alone.
+  //      Better to surface for human review than silently drop a senior HR lead.
   const needsReview =
-    titleResult.match && !qualified && (bfsiResult.confidence !== 'none' || !company);
+    (titleResult.match && !qualified && (bfsiResult.confidence !== 'none' || !company))
+    || (!role && bfsiResult.isBfsi && bfsiResult.confidence === 'high');
 
   const notes = [titleResult.reason, bfsiResult.reason, sizeResult.reason].join(' | ');
 
@@ -304,4 +311,4 @@ function qualifyLead(rawTitle, rawCompany) {
   };
 }
 
-module.exports = { qualifyLead, parseHeadline };
+module.exports = { qualifyLead, parseHeadline, detectBfsi };

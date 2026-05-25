@@ -1,4 +1,5 @@
 const OpenAI = require('openai');
+const { detectBfsi } = require('./icp');
 require('dotenv').config();
 
 let _client = null;
@@ -56,6 +57,10 @@ Return JSON:
   - Return null if it's a company/newsletter handle (e.g. "Talent at BYLD", "ACKO India", "HR Insights").
   - Only return a string if it's clearly a human's name (typically 2–4 words, capitalized like a name, e.g. "Sumit Premi", "Santanu Banerjee", "Major Dr. Deepti Tewari").
 - "job_title": author's current job title e.g. "CHRO", "VP HR" (string or null). Prefer the profile lookup over the post snippet — the profile is authoritative.
+  - CRITICAL: NEVER put a COMPANY NAME in this field. If you can't find a clear role separate from the company, return null. A title describes WHAT the person does, not WHERE they work.
+  - WRONG: { "job_title": "Razorpay", "company": null }   RIGHT: { "job_title": null, "company": "Razorpay" }
+  - WRONG: { "job_title": "Acko", "company": null }      RIGHT: { "job_title": null, "company": "Acko" }
+  - WRONG: { "job_title": "Muthoot Finance", ... }       RIGHT: { "job_title": null, "company": "Muthoot Finance" }
 - "company": the author's current EMPLOYER — a real ORGANIZATION NAME (a company, bank, fund, fintech, etc.). Prefer the profile lookup over the post snippet. Max 40 chars.
   - REJECT self-description taglines and return null. Examples to reject: "Global HR Leader", "HR Consultant", "People & Culture Expert", "Talent Strategist", "Helping companies hire better", "Building India's next big HR brand", "ex-HDFC", "Independent HR Advisor", "Author and Speaker", "Coach", anything that describes WHAT they do rather than WHERE they work.
   - A real company has a brand name: "HDFC Bank", "Acko", "Razorpay", "Bajaj Allianz", "Opus Tech", "Kotak Mahindra", "Tata AIA". If you don't see a real org name, return null. It's better to leave company null than to invent or use a tagline.
@@ -79,7 +84,20 @@ Critical: company must be a company NAME, not a sentence or post excerpt.`;
       temperature: 0,
       max_tokens: 250,
     });
-    return JSON.parse(resp.choices[0].message.content);
+    const parsed = JSON.parse(resp.choices[0].message.content);
+
+    // Safety net: AI sometimes still puts a company name in the job_title slot
+    // even with the prompt warnings. If job_title is a known BFSI brand and
+    // company is empty, swap so downstream ICP qualification sees the right fields.
+    if (parsed.job_title && !parsed.company) {
+      const bfsi = detectBfsi(parsed.job_title);
+      if (bfsi.isBfsi && bfsi.confidence === 'high') {
+        parsed.company = parsed.job_title;
+        parsed.job_title = null;
+      }
+    }
+
+    return parsed;
   } catch (err) {
     console.error(`  ⚠️  AI parse error: ${err.message}`);
     return null;

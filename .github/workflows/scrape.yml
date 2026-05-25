@@ -2,8 +2,8 @@ name: Pain Signal Scraper
 
 on:
   schedule:
-    # Every Monday at 03:30 UTC = 09:00 IST. Change the cron to retime.
-    - cron: '30 3 * * 1'
+    # Daily at 03:30 UTC = 09:00 IST. ~17 Serper credits/run → ~510/month, well under 2,500 free tier.
+    - cron: '30 3 * * *'
   workflow_dispatch:  # Allow manual runs from the Actions tab
 
 permissions:
