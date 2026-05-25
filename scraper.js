@@ -9,7 +9,7 @@ const fs = require('fs');
 const path = require('path');
 const { googleSearch, parseLinkedInTitle } = require('./serper');
 const { DORK_QUERIES, PAIN_KEYWORDS } = require('./keywords');
-const { ensureHeaders, appendToSheet } = require('./sheets');
+const { ensureHeaders, appendToSheet, getExistingUrls } = require('./sheets');
 const { qualifyLead } = require('./icp');
 const { parseLinkedInResult, nameFromPostUrl } = require('./ai-parser');
 const { notifyLead } = require('./slack');
@@ -33,6 +33,10 @@ function saveSeenUrls(seenUrls) {
 }
 
 const seenUrls = loadSeenUrls();
+// Profile URLs from sheet — catches "same person, different post" duplicates.
+// Populated in run() via getExistingUrls(); kept as a module-level set so processQuery
+// can read it without threading another argument through.
+const seenProfileUrls = new Set();
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -186,6 +190,13 @@ async function processQuery(query) {
       continue;
     }
 
+    // Person-level dedup: same author appearing on a different post URL.
+    if (seenProfileUrls.has(profileUrl)) {
+      console.log(`  🔁 Author already in sheet: ${profileUrl.substring(0, 80)}`);
+      seenUrls.add(postUrl); // track the new post URL too so we don't recheck next run
+      continue;
+    }
+
     const snippet = result.snippet || '';
     const postDate = normalizeDate(result.date || '');
 
@@ -236,6 +247,7 @@ async function processQuery(query) {
 
     if (row) {
       results.push(row);
+      if (profileUrl) seenProfileUrls.add(profileUrl);
       console.log(`  ✅ ${row[0]}: ${name} — ${row[2] || rawHeadline} @ ${row[3] || company}`);
       if (row[0] === 'Qualified' || row[0] === 'Needs Review') {
         await notifyLead(row);
@@ -254,6 +266,17 @@ async function run() {
   console.log(`🤖 AI parsing: ${hasAI ? 'enabled (gpt-4o-mini)' : 'disabled — set OPENAI_API_KEY to enable'}`);
 
   await ensureHeaders();
+
+  // Hydrate dedup sets from the sheet — the sheet is canonical so resets to
+  // seen_urls.json or manual sheet edits don't cause duplicate leads.
+  try {
+    const existing = await getExistingUrls();
+    existing.postUrls.forEach(u => seenUrls.add(normalizeUrl(u)));
+    existing.profileUrls.forEach(u => seenProfileUrls.add(normalizeUrl(u)));
+    console.log(`🔁 Loaded ${existing.postUrls.length} post URLs and ${existing.profileUrls.length} profile URLs from sheet for dedup`);
+  } catch (err) {
+    console.error(`  ⚠️  Sheet dedup hydration failed: ${err.message} — falling back to seen_urls.json only`);
+  }
 
   const queries = IS_TEST ? DORK_QUERIES.slice(0, 3) : DORK_QUERIES;
 

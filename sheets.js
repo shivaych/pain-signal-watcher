@@ -75,4 +75,17 @@ async function appendToSheet(rows) {
   });
 }
 
-module.exports = { ensureHeaders, appendToSheet };
+// Sheet is canonical for dedup — survives seen_urls.json resets and manual edits.
+// Returns { profileUrls, postUrls } as raw arrays; caller normalizes.
+async function getExistingUrls() {
+  const sheets = google.sheets({ version: 'v4', auth: getAuth() });
+  const res = await sheets.spreadsheets.values.batchGet({
+    spreadsheetId: SPREADSHEET_ID,
+    ranges: [`${SHEET_NAME}!G2:G`, `${SHEET_NAME}!N2:N`],
+  });
+  const profileUrls = (res.data.valueRanges?.[0]?.values || []).flat().filter(Boolean);
+  const postUrls = (res.data.valueRanges?.[1]?.values || []).flat().filter(Boolean);
+  return { profileUrls, postUrls };
+}
+
+module.exports = { ensureHeaders, appendToSheet, getExistingUrls };
