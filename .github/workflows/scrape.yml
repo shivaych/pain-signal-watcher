@@ -1,9 +1,8 @@
 name: Pain Signal Scraper
 
 on:
-  schedule:
-    # Daily at 03:30 UTC = 09:00 IST. ~17 Serper credits/run → ~510/month, well under 2,500 free tier.
-    - cron: '30 3 * * *'
+  # Scheduling moved to PM2 (cron_restart "30 3 * * *") on the self-hosted
+  # server. Schedule trigger removed to avoid double runs; manual trigger kept.
   workflow_dispatch:  # Allow manual runs from the Actions tab
 
 permissions:
